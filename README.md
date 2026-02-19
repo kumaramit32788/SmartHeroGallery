@@ -1,97 +1,117 @@
-This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
+# Smart Hero Gallery
 
-# Getting Started
+Hey! So this is a React Native app I built – it’s basically a horizontal gallery for images and videos. You get a list from an API, it turns that into “pages” (one big hero + two smaller items on the right), and you can scroll through them. Tap any item and it opens in fullscreen with prev/next and zoom for images. Pretty much a take-home assignment style project.
 
-> **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
+---
 
-## Step 1: Start Metro
+## What it does
 
-First, you will need to run **Metro**, the JavaScript build tool for React Native.
+- **Fetches gallery** from an API (horse riding experience or whatever the endpoint returns).
+- **Builds pages** – each page has 3 items: 1 hero on the left, 2 stacked on the right. Only one video per page, and we try to pick the video closest to 9:16 for the hero.
+- **Horizontal scroll** – swipe left/right through pages. There’s a little red “next” nudge on the first page and dots at the bottom so you know which page you’re on.
+- **Progressive loading** – images load preview → processed → original (fallback if one fails). Videos same idea + poster image.
+- **Fullscreen carousel** – tap any image or video and it opens in a modal. You can swipe or use ‹ › buttons. Images are zoomable (pinch/double-tap), videos are not.
+- **Performance** – FlatList for the main scroll, we only play video on the visible page (pause when you scroll away), memo and stuff so it doesn’t re-render like crazy.
 
-To start the Metro dev server, run the following command from the root of your React Native project:
+---
 
-```sh
-# Using npm
-npm start
+## How to run it
 
-# OR using Yarn
+**Requirements:** Node (check `.nvmrc` – I used 22.11+), Yarn, Xcode (for iOS) / Android Studio (for Android), and for iOS you need CocoaPods.
+
+```bash
+# install deps
+yarn install
+
+# iOS – install pods first!!
+cd ios && pod install && cd ..
+
+# start metro
 yarn start
+
+# in another terminal
+yarn ios      # for iPhone simulator
+yarn android  # for Android emulator
 ```
 
-## Step 2: Build and run your app
+If iOS build fails with “Pods-SmartHeroGallery.debug.xcconfig” missing, run `cd ios && pod install` again. I had that once and it was just pods not installed.
 
-With Metro running, open a new terminal window/pane from the root of your React Native project, and use one of the following commands to build and run your Android or iOS app:
+---
 
-### Android
+## Project structure (what’s what)
 
-```sh
-# Using npm
-npm run android
-
-# OR using Yarn
-yarn android
+```
+SmartHeroGallery/
+├── App.tsx                 # Root – loads gallery, shows loading state, then SmartHeroGallery
+├── src/
+│   ├── Api/
+│   │   └── galleryApi.ts   # Fetches from the API, returns data.gallery
+│   ├── Types/
+│   │   └── gallery.ts      # GalleryItem, PageLayout types
+│   ├── hooks/
+│   │   └── useGallary.ts   # useGallery() – fetch on mount, returns { gallery, loading }
+│   ├── utils/
+│   │   ├── buildPages.ts   # Turns flat list into pages (left, rightTop, rightBottom). 9:16 video pick logic.
+│   │   ├── cdn.ts          # Builds CDN URLs – preview, processed, original for images & videos
+│   │   └── FastImage.ts    # Re-export of react-native-fast-image (so we don’t get duplicate FastImageView on iOS)
+│   ├── screens/
+│   │   └── SmartHeroGallery.tsx  # Main screen – FlatList of pages, tiles, nudge, dots, fullscreen modal trigger
+│   └── components/
+│       ├── ProgressiveImage.tsx   # Image with preview → processed → original fallback
+│       ├── ProgressiveVideo.tsx   # Video with poster, fallbacks, pause when not visible 
 ```
 
-### iOS
+---
 
-For iOS, remember to install CocoaPods dependencies (this only needs to be run on first clone or after updating native deps).
+## How the important bits work
 
-The first time you create a new project, run the Ruby bundler to install CocoaPods itself:
+### API & data
 
-```sh
-bundle install
-```
+- **API:** `GET https:
+- Response has `data.gallery` – array of items with `src`, `type` (image/video), `aspectRatio`, `alt`, `_id`.
+- We don’t transform the keys much; we just use that array.
 
-Then, and every time you update your native dependencies, run:
+### buildPages (the brain)
 
-```sh
-bundle exec pod install
-```
+- Input: flat list of `GalleryItem[]`.
+- Output: array of pages, each page = `{ left, rightTop, rightBottom }`.
+- We use a “lookahead” (default 12 items). For each page we look at the next N items, find the **video whose aspect ratio is closest to 9/16** (that’s 0.5625), pluck it for the hero if we can, then fill the two right slots with the next two images (or whatever’s left). So we get one video per page max, and we try to keep order roughly the same.
+- There’s a comment in the code that says 16:9 – that’s wrong, it’s 9:16 portrait. I left it as a “dev mistake” for fun.
 
-For more information, please visit [CocoaPods Getting Started guide](https://guides.cocoapods.org/using/getting-started.html).
+### CDN URLs
 
-```sh
-# Using npm
-npm run ios
+- Base: `https:`.
+- For images: preview = `/processed/preview/{src}`, processed = `/processed/mobile/{src}`, original = `/{src}`. We `encodeURIComponent` the filename so special chars don’t break.
+- For videos: same for the video file; poster is `{src}.webp` with the same three URL variants.
 
-# OR using Yarn
-yarn ios
-```
+### SmartHeroGallery screen
 
-If everything is set up correctly, you should see your new app running in the Android Emulator, iOS Simulator, or your connected device.
+- `useGallery()` gives us the list, then `buildPages(gallery)` gives pages.
+- We also compute `flatData` = pages flattened to [left, rightTop, rightBottom, left, rightTop, …] so when you tap a tile we know the “global” index for the fullscreen carousel.
+- Each **Page** has 3 **Tiles**. Each Tile is a TouchableOpacity – onPress we set `fullscreenIndex` and open the modal. So tap = open FullscreenGallery at that index.
+- We track `currentPage` from scroll (onMomentumScrollEnd) so we can pause video when you’re not on that page and show the right dot.
+- KeyExtractor uses the three `_id`s of the page so keys are stable (not just index).
 
-This is one way to run your app — you can also build it directly from Android Studio or Xcode.
+### Fullscreen carousel
 
-## Step 3: Modify your app
+- When modal opens we pass `data={flatData}`, `index={fullscreenIndex}`.
+- We use PagerView with `key={\`pager-${index}\`}` so when you open on item 5 we actually mount a fresh pager with `initialPage={5}`. Otherwise sometimes it would stay on 0.
+- Prev/next buttons call `pagerRef.current.setPage(...)`. Images use ImageZoom (pinch/double-tap); videos are just Video with controls, no zoom.
 
-Now that you have successfully run the app, let's make changes!
+## Tech stack
 
-Open `App.tsx` in your text editor of choice and make some changes. When you save, your app will automatically update and reflect these changes — this is powered by [Fast Refresh](https://reactnative.dev/docs/fast-refresh).
+- React Native 0.84, React 19
+- TypeScript
+- react-native-fast-image (images), react-native-video (videos)
+- react-native-pager-view (fullscreen carousel)
+- react-native-image-pan-zoom (zoom in fullscreen)
+- react-native-gesture-handler (wrapping the app)
+- react-native-reanimated is in the project (was used for a carousel experiment; current fullscreen uses PagerView)
 
-When you want to forcefully reload, for example to reset the state of your app, you can perform a full reload:
+---
 
-- **Android**: Press the <kbd>R</kbd> key twice or select **"Reload"** from the **Dev Menu**, accessed via <kbd>Ctrl</kbd> + <kbd>M</kbd> (Windows/Linux) or <kbd>Cmd ⌘</kbd> + <kbd>M</kbd> (macOS).
-- **iOS**: Press <kbd>R</kbd> in iOS Simulator.
+## Things I’d do better with more time
 
-## Congratulations! :tada:
-
-You've successfully run and modified your React Native App. :partying_face:
-
-### Now what?
-
-- If you want to add this new React Native code to an existing application, check out the [Integration guide](https://reactnative.dev/docs/integration-with-existing-apps).
-- If you're curious to learn more about React Native, check out the [docs](https://reactnative.dev/docs/getting-started).
-
-# Troubleshooting
-
-If you're having issues getting the above steps to work, see the [Troubleshooting](https://reactnative.dev/docs/troubleshooting) page.
-
-# Learn More
-
-To learn more about React Native, take a look at the following resources:
-
-- [React Native Website](https://reactnative.dev) - learn more about React Native.
-- [Getting Started](https://reactnative.dev/docs/environment-setup) - an **overview** of React Native and how setup your environment.
-- [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
-- [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
-- [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
+- Add unit tests for `buildPages` (only images, mixed videos, 9:16 pick, etc.).
+- Prefetch next page’s images when you’re on page N.
+- Maybe use Reanimated for the fullscreen carousel again if PagerView feels janky.
