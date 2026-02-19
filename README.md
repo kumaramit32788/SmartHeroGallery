@@ -1,117 +1,99 @@
 # Smart Hero Gallery
 
-Hey! So this is a React Native app I built – it’s basically a horizontal gallery for images and videos. You get a list from an API, it turns that into “pages” (one big hero + two smaller items on the right), and you can scroll through them. Tap any item and it opens in fullscreen with prev/next and zoom for images. Pretty much a take-home assignment style project.
+A React Native horizontal gallery that fetches media from an API, builds pages (one hero + two stacked items per page), and supports fullscreen carousel with zoom for images.
 
 ---
 
-## What it does
+## Setup steps
 
-- **Fetches gallery** from an API (horse riding experience or whatever the endpoint returns).
-- **Builds pages** – each page has 3 items: 1 hero on the left, 2 stacked on the right. Only one video per page, and we try to pick the video closest to 9:16 for the hero.
-- **Horizontal scroll** – swipe left/right through pages. There’s a little red “next” nudge on the first page and dots at the bottom so you know which page you’re on.
-- **Progressive loading** – images load preview → processed → original (fallback if one fails). Videos same idea + poster image.
-- **Fullscreen carousel** – tap any image or video and it opens in a modal. You can swipe or use ‹ › buttons. Images are zoomable (pinch/double-tap), videos are not.
-- **Performance** – FlatList for the main scroll, we only play video on the visible page (pause when you scroll away), memo and stuff so it doesn’t re-render like crazy.
-
----
-
-## How to run it
-
-**Requirements:** Node (check `.nvmrc` – I used 22.11+), Yarn, Xcode (for iOS) / Android Studio (for Android), and for iOS you need CocoaPods.
+**Requirements:** Node ≥ 22.11 (see `.nvmrc`), Yarn, Xcode (iOS) / Android Studio (Android). iOS also needs CocoaPods.
 
 ```bash
-# install deps
 yarn install
-
-# iOS – install pods first!!
 cd ios && pod install && cd ..
-
-# start metro
 yarn start
-
-# in another terminal
-yarn ios      # for iPhone simulator
-yarn android  # for Android emulator
+# In another terminal:
+yarn ios      # or: yarn android
 ```
 
-If iOS build fails with “Pods-SmartHeroGallery.debug.xcconfig” missing, run `cd ios && pod install` again. I had that once and it was just pods not installed.
+If iOS fails with missing `Pods-SmartHeroGallery.debug.xcconfig`, run `cd ios && pod install` again and rebuild.
 
 ---
 
-## Project structure (what’s what)
+## Page-building logic (order + 9:16 video choice)
 
-```
-SmartHeroGallery/
-├── App.tsx                 # Root – loads gallery, shows loading state, then SmartHeroGallery
-├── src/
-│   ├── Api/
-│   │   └── galleryApi.ts   # Fetches from the API, returns data.gallery
-│   ├── Types/
-│   │   └── gallery.ts      # GalleryItem, PageLayout types
-│   ├── hooks/
-│   │   └── useGallary.ts   # useGallery() – fetch on mount, returns { gallery, loading }
-│   ├── utils/
-│   │   ├── buildPages.ts   # Turns flat list into pages (left, rightTop, rightBottom). 9:16 video pick logic.
-│   │   ├── cdn.ts          # Builds CDN URLs – preview, processed, original for images & videos
-│   │   └── FastImage.ts    # Re-export of react-native-fast-image (so we don’t get duplicate FastImageView on iOS)
-│   ├── screens/
-│   │   └── SmartHeroGallery.tsx  # Main screen – FlatList of pages, tiles, nudge, dots, fullscreen modal trigger
-│   └── components/
-│       ├── ProgressiveImage.tsx   # Image with preview → processed → original fallback
-│       ├── ProgressiveVideo.tsx   # Video with poster, fallbacks, pause when not visible 
-```
+**Location:** `src/utils/buildPages.ts`
+
+- **Input:** Flat `GalleryItem[]` from the API.  
+- **Output:** Array of pages; each page is `{ left, rightTop, rightBottom }` (one hero, two right slots). Exactly one video per page.
+
+**How we preserve order and pick video:**
+
+1. We work through the list in order. For each page we only look at the next **lookahead** items (default 12) so we don’t reorder the whole list.
+2. **Video choice:** Among videos in that window, we pick the one whose `aspectRatio` is **closest to 9/16 (0.5625)** using `abs(video.aspectRatio - 0.5625)`; smallest value wins. Tie-break: first in the window.
+3. **Fill the page:**  
+   - If we have a chosen video and at least two images in the list, we put the video in **left** (hero) and the first two images in **rightTop** and **rightBottom**.  
+   - If we don’t have two images, we still fill all three slots (video can go left or right as needed).  
+   - Items are removed from the list as we use them, so we never reuse or skip items.
+4. We repeat until fewer than 3 items remain. API order is preserved except for pulling the “best” video into the hero slot within the current lookahead.
 
 ---
 
-## How the important bits work
+## CDN fallback approach (preview → processed → original)
 
-### API & data
+**Location:** `src/utils/cdn.ts` (URLs), `ProgressiveImage.tsx` / `ProgressiveVideo.tsx` (loading).
 
-- **API:** `GET https:
-- Response has `data.gallery` – array of items with `src`, `type` (image/video), `aspectRatio`, `alt`, `_id`.
-- We don’t transform the keys much; we just use that array.
+**Base:** `https://cdn.iamalive.app`  
+**Paths:**  
+- Preview: `/processed/preview/{encodedSrc}`  
+- Processed (mobile): `/processed/mobile/{encodedSrc}`  
+- Original: `/{encodedSrc}`  
 
-### buildPages (the brain)
+Filenames are passed through `encodeURIComponent` so special characters don’t break URLs.
 
-- Input: flat list of `GalleryItem[]`.
-- Output: array of pages, each page = `{ left, rightTop, rightBottom }`.
-- We use a “lookahead” (default 12 items). For each page we look at the next N items, find the **video whose aspect ratio is closest to 9/16** (that’s 0.5625), pluck it for the hero if we can, then fill the two right slots with the next two images (or whatever’s left). So we get one video per page max, and we try to keep order roughly the same.
-- There’s a comment in the code that says 16:9 – that’s wrong, it’s 9:16 portrait. I left it as a “dev mistake” for fun.
+**Images:**
 
-### CDN URLs
+1. Start with **preview** URL.  
+2. On load error → switch to **processed**.  
+3. On error again → switch to **original**.  
+No HEAD requests; we just try loading and fall back on error.
 
-- Base: `https:`.
-- For images: preview = `/processed/preview/{src}`, processed = `/processed/mobile/{src}`, original = `/{src}`. We `encodeURIComponent` the filename so special chars don’t break.
-- For videos: same for the video file; poster is `{src}.webp` with the same three URL variants.
+**Videos:**
 
-### SmartHeroGallery screen
-
-- `useGallery()` gives us the list, then `buildPages(gallery)` gives pages.
-- We also compute `flatData` = pages flattened to [left, rightTop, rightBottom, left, rightTop, …] so when you tap a tile we know the “global” index for the fullscreen carousel.
-- Each **Page** has 3 **Tiles**. Each Tile is a TouchableOpacity – onPress we set `fullscreenIndex` and open the modal. So tap = open FullscreenGallery at that index.
-- We track `currentPage` from scroll (onMomentumScrollEnd) so we can pause video when you’re not on that page and show the right dot.
-- KeyExtractor uses the three `_id`s of the page so keys are stable (not just index).
-
-### Fullscreen carousel
-
-- When modal opens we pass `data={flatData}`, `index={fullscreenIndex}`.
-- We use PagerView with `key={\`pager-${index}\`}` so when you open on item 5 we actually mount a fresh pager with `initialPage={5}`. Otherwise sometimes it would stay on 0.
-- Prev/next buttons call `pagerRef.current.setPage(...)`. Images use ImageZoom (pinch/double-tap); videos are just Video with controls, no zoom.
-
-## Tech stack
-
-- React Native 0.84, React 19
-- TypeScript
-- react-native-fast-image (images), react-native-video (videos)
-- react-native-pager-view (fullscreen carousel)
-- react-native-image-pan-zoom (zoom in fullscreen)
-- react-native-gesture-handler (wrapping the app)
-- react-native-reanimated is in the project (was used for a carousel experiment; current fullscreen uses PagerView)
+- **Video file:** Same chain: try **processed**, on error use **original**.  
+- **Poster (thumbnail):** Poster filename is `{src}.webp`. Same three URLs (preview → processed → original) for the poster; we try preview first and fall back on error.  
+- Poster is shown while the video loads; if playback fails we show a “Tap to retry” overlay and keep the poster.
 
 ---
 
-## Things I’d do better with more time
+## Performance notes
 
-- Add unit tests for `buildPages` (only images, mixed videos, 9:16 pick, etc.).
-- Prefetch next page’s images when you’re on page N.
-- Maybe use Reanimated for the fullscreen carousel again if PagerView feels janky.
+- **FlatList (main gallery):**  
+  - `horizontal`, `pagingEnabled`, `getItemLayout` with fixed `PAGE_WIDTH` so scroll position and layout are computed without measuring.  
+  - `removeClippedSubviews` to unmount off-screen items.  
+  - `windowSize={3}`, `maxToRenderPerBatch={2}`, `initialNumToRender={2}` to limit how many pages are mounted and rendered at once.  
+  - `keyExtractor` uses stable keys from the three item `_id`s per page (not index) so list updates don’t cause unnecessary re-mounts.
+
+- **Memoisation:**  
+  - `Page` is wrapped in `React.memo`.  
+  - `pages` and `flatData` are built in `useMemo` depending on `gallery`.  
+  - Callbacks (`onTilePress`, `onMomentumScrollEnd`, `goNext`) use `useCallback` so children don’t re-render from new function references.
+
+- **Viewability / video:**  
+  - We track the current page index from `onMomentumScrollEnd`.  
+  - Each tile receives `isPageVisible={index === currentPage}`.  
+  - Video only plays when its page is visible; when not visible we show the poster (and on iOS we can disable native Video entirely via a flag to avoid crashes). So at most one video plays at a time and we avoid extra decode/render work off-screen.
+
+- **Fullscreen:**  
+  - Fullscreen carousel uses PagerView; we only mount it when the modal is open and use a key so the correct initial page is shown when opening on a specific item.
+
+---
+
+## What you would improve with more time
+
+- **Unit tests for `buildPages`:** Only images; multiple videos with different aspect ratios; missing `aspectRatio`; long lists and lookahead behaviour; one video per page and 9:16 choice.
+- **Prefetch:** When the user is on page N, prefetch images (and optionally posters) for page N+1 (and maybe N+2) so the next page feels instant.
+- **Viewability API:** Use FlatList’s `onViewableItemsChanged` with a threshold (e.g. 60%) to set the current page and pause video, instead of only `onMomentumScrollEnd`, so video pauses as soon as the page is mostly off-screen.
+- **Fullscreen carousel:** Try Reanimated-based horizontal scroll for the fullscreen modal if PagerView feels laggy on lower-end devices.
+- **Error/empty states:** Loading and error states for the gallery; empty state when the API returns no items; retry for failed media.
+- **Accessibility:** Labels and roles for tiles and carousel controls; support for reduced motion if needed.
