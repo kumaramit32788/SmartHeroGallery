@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   Text,
   StyleSheet,
+  Image,
 } from 'react-native';
 
 import PagerView from 'react-native-pager-view';
@@ -96,14 +97,24 @@ export const FullscreenGallery = ({
           }
 
           const videoSources = getVideoSources(item.src);
+          const isCurrentVideoPage = i === currentPage;
           return (
             <View key={i} style={styles.page}>
-              <Video
-                source={{ uri: videoSources.video.original }}
-                style={styles.fullMedia}
-                resizeMode="contain"
-                controls
-              />
+              {isCurrentVideoPage ? (
+                <Video
+                  source={{ uri: videoSources.video.original }}
+                  style={styles.fullMedia}
+                  resizeMode="contain"
+                  controls
+                  paused={false}
+                />
+              ) : (
+                <Image
+                  source={{ uri: videoSources.poster.original }}
+                  style={styles.fullMedia}
+                  resizeMode="contain"
+                />
+              )}
             </View>
           );
         })}
